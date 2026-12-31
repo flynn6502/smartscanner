@@ -2,8 +2,9 @@
 declare(strict_types=1);
 
 header('X-Content-Type-Options: nosniff');
-set_time_limit(300);
+set_time_limit(600);
 ini_set('memory_limit', '512M');
+ignore_user_abort(true);
 
 function json_error(string $message, int $status = 400): void
 {
@@ -98,7 +99,7 @@ if ($exitCode !== 0 || !is_file($zipPath)) {
     $decoded = json_decode($joined, true);
     $message = is_array($decoded) && isset($decoded['error'])
         ? (string) $decoded['error']
-        : ($joined !== '' ? $joined : 'Falha ao processar o PDF.');
+        : ($joined !== '' ? $joined : ('Falha ao processar o PDF (código ' . $exitCode . ').'));
     json_error($message, 500);
 }
 

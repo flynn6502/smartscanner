@@ -9,6 +9,7 @@ Com o Apache do WAMP ligado, abra:
 [http://localhost/SmartScanner](http://localhost/SmartScanner)
 
 O PHP recebe o upload e chama o Python (`split_cli.py`) para separar os recibos.
+Cada PDF no ZIP usa o nome `aaaa-mm-dd  compra #.###,##`. Recibos em branco são omitidos.
 
 ## Servidor Linux (HostGator e similares)
 

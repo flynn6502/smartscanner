@@ -3,3 +3,6 @@ opencv-python-headless>=4.8
 numpy>=1.24
 pymupdf>=1.24
 Pillow>=10.0
+rapidocr>=3.8
+onnxruntime>=1.19.2; python_version < "3.10"
+onnxruntime>=1.24; python_version >= "3.11"

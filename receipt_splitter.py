@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import gc
 import io
+import os
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+os.environ.setdefault("MKL_NUM_THREADS", "2")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "2")
+os.environ.setdefault("OPENCV_NUM_THREADS", "2")
+os.environ.setdefault("ORT_NUM_THREADS", "2")
+
 import cv2
 import numpy as np
+
+cv2.setNumThreads(2)
 import pymupdf
 from PIL import Image
+
+from receipt_ocr import ReceiptFields, format_receipt_filename, read_receipt_fields
 
 
 @dataclass
@@ -19,20 +32,20 @@ class ReceiptCrop:
     page: int
     image_bgr: np.ndarray
     bbox: tuple[int, int, int, int]  # x, y, w, h
+    fields: ReceiptFields | None = None
+
+
+def _page_to_image(page: pymupdf.Page, dpi: int) -> np.ndarray:
+    zoom = dpi / 72.0
+    pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+    img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+    return cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
 
 
 def pdf_to_images(pdf_bytes: bytes, dpi: int = 200) -> list[np.ndarray]:
     """Render each PDF page to a BGR OpenCV image."""
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    images: list[np.ndarray] = []
-    zoom = dpi / 72.0
-    matrix = pymupdf.Matrix(zoom, zoom)
-
-    for page in doc:
-        pix = page.get_pixmap(matrix=matrix, alpha=False)
-        img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
-        images.append(cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
-
+    images = [_page_to_image(page, dpi) for page in doc]
     doc.close()
     return images
 
@@ -220,25 +233,89 @@ def image_to_pdf_bytes(image_bgr: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+def _unique_name(base: str, used: dict[str, int]) -> str:
+    count = used.get(base, 0) + 1
+    used[base] = count
+    if count == 1:
+        return base
+    stem = base[:-4] if base.lower().endswith(".pdf") else base
+    return f"{stem} ({count}).pdf"
+
+
+def enrich_crops(crops: list[ReceiptCrop]) -> list[ReceiptCrop]:
+    kept: list[ReceiptCrop] = []
+    for crop in crops:
+        fields = read_receipt_fields(crop.image_bgr)
+        crop.fields = fields
+        if fields.blank:
+            continue
+        kept.append(crop)
+    return kept
+
+
 def build_zip(crops: list[ReceiptCrop]) -> bytes:
     buf = io.BytesIO()
+    used: dict[str, int] = {}
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for crop in crops:
-            name = f"recibo_{crop.index:02d}_pagina_{crop.page}.pdf"
+            fields = crop.fields or read_receipt_fields(crop.image_bgr)
+            name = _unique_name(format_receipt_filename(fields.issued_on, fields.amount), used)
             zf.writestr(name, image_to_pdf_bytes(crop.image_bgr))
     return buf.getvalue()
 
 
-def process_pdf(pdf_bytes: bytes, dpi: int = 200) -> tuple[bytes, int]:
+def process_pdf(
+    pdf_bytes: bytes,
+    dpi: int = 200,
+    zip_path: str | Path | None = None,
+) -> tuple[bytes, int]:
     """
     Full pipeline: PDF in → ZIP of per-receipt PDFs out.
     Returns (zip_bytes, receipt_count).
+    Pages are processed one at a time to keep memory stable on shared hosting.
+    When zip_path is given, the archive is written to disk and zip_bytes is empty.
     """
-    images = pdf_to_images(pdf_bytes, dpi=dpi)
-    if not images:
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    if doc.page_count == 0:
+        doc.close()
         raise ValueError("O PDF não contém páginas.")
-    crops = extract_receipts_from_images(images)
-    return build_zip(crops), len(crops)
+
+    buf: io.BytesIO | None = None if zip_path is not None else io.BytesIO()
+    target: io.BytesIO | str | Path = zip_path if zip_path is not None else buf
+    used: dict[str, int] = {}
+    kept = 0
+
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for _page_idx, page in enumerate(doc, start=1):
+            image = _page_to_image(page, dpi)
+            boxes = detect_receipts(image)
+            if not boxes:
+                height, width = image.shape[:2]
+                boxes = [(0, 0, width, height)]
+
+            for x, y, bw, bh in boxes:
+                crop = image[y : y + bh, x : x + bw].copy()
+                fields = read_receipt_fields(crop)
+                if fields.blank:
+                    del crop
+                    continue
+                name = _unique_name(format_receipt_filename(fields.issued_on, fields.amount), used)
+                zf.writestr(name, image_to_pdf_bytes(crop))
+                kept += 1
+                del crop
+                gc.collect()
+
+            del image
+            gc.collect()
+
+    doc.close()
+    if kept == 0:
+        if zip_path is not None:
+            Path(zip_path).unlink(missing_ok=True)
+        raise ValueError("Nenhum recibo válido encontrado no PDF.")
+    if buf is None:
+        return b"", kept
+    return buf.getvalue(), kept
 
 
 def process_pdf_file(path: str | Path, dpi: int = 200) -> tuple[bytes, int]:
