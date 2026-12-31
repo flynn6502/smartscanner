@@ -11,7 +11,7 @@ import io
 from receipt_splitter import process_pdf
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024  # 40 MB
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024  # 64 MB
 
 
 @app.get("/")

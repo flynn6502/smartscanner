@@ -2,6 +2,8 @@
 declare(strict_types=1);
 
 header('X-Content-Type-Options: nosniff');
+set_time_limit(300);
+ini_set('memory_limit', '512M');
 
 function json_error(string $message, int $status = 400): void
 {
@@ -45,12 +47,25 @@ if (($file['size'] ?? 0) <= 0) {
 }
 
 $root = dirname(__DIR__);
-$venvPython = $root . DIRECTORY_SEPARATOR . '.venv' . DIRECTORY_SEPARATOR . 'Scripts' . DIRECTORY_SEPARATOR . 'python.exe';
-$python = is_file($venvPython) ? $venvPython : 'C:\\Python314\\python.exe';
 $cli = $root . DIRECTORY_SEPARATOR . 'split_cli.py';
 
-if (!is_file($python)) {
-    $python = 'python';
+$pythonCandidates = [
+    $root . DIRECTORY_SEPARATOR . '.venv' . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . 'python',
+    $root . DIRECTORY_SEPARATOR . '.venv' . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . 'python3',
+    $root . DIRECTORY_SEPARATOR . '.venv' . DIRECTORY_SEPARATOR . 'Scripts' . DIRECTORY_SEPARATOR . 'python.exe',
+    'C:\\Python314\\python.exe',
+    '/usr/bin/python3',
+    '/usr/local/bin/python3',
+    'python3',
+    'python',
+];
+
+$python = 'python3';
+foreach ($pythonCandidates as $candidate) {
+    if ($candidate === 'python3' || $candidate === 'python' || is_file($candidate)) {
+        $python = $candidate;
+        break;
+    }
 }
 
 $tmpDir = sys_get_temp_dir();

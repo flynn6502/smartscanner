@@ -10,6 +10,16 @@ Com o Apache do WAMP ligado, abra:
 
 O PHP recebe o upload e chama o Python (`split_cli.py`) para separar os recibos.
 
+## Servidor Linux (HostGator e similares)
+
+No SSH, dentro da pasta do app:
+
+```bash
+bash setup_server.sh
+```
+
+Isso cria `.venv` e instala OpenCV e as demais dependências. O PHP passa a usar `.venv/bin/python`.
+
 ## Flask (opcional)
 
 ```bash
